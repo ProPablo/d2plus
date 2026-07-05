@@ -60,8 +60,8 @@ function Bot:update(dt)
             local c, err = NetClient.connect(self.host, self.port)
             if c then
                 self.net = c
-                self:log("connected, joining")
-                self:send({ cmd = PROTO.C2S.JOIN, name = self.name })
+                self:log("connecting, join queued")
+                self:send({ cmd = PROTO.C2S.JOIN, name = self.name }) -- flushed on open
             else
                 if self.connectAttempts >= 20 then
                     self:log("giving up: %s", tostring(err))
@@ -79,6 +79,19 @@ function Bot:update(dt)
         self:handle(m)
     end
     if err == "closed" then
+        if not self.net.wasConnected then
+            -- The async connect failed (server not up yet?): retry like a
+            -- failed connect, so `server & bots` one-liners keep working.
+            if self.connectAttempts >= 20 then
+                self:log("giving up: %s", tostring(self.net.failReason))
+                love.event.quit(1)
+                return
+            end
+            self:log("connect failed (%s), retrying", tostring(self.net.failReason))
+            self.net = nil
+            self.nextConnectAt = self.t + 1
+            return
+        end
         self:log("server closed the connection")
         love.event.quit(0)
         return

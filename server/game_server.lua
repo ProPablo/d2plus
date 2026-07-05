@@ -20,6 +20,7 @@ GameServer.__index = GameServer
 
 local CONFIG = {
     MIN_PLAYERS   = 2,
+    MAX_PLAYERS   = 8,   -- lobby seats (humans + bots)
     START_SCRAP   = 100,
     DEV_SCRAP     = 9999, -- starting scrap in dev mode
     START_HEALTH  = 100,
@@ -30,6 +31,11 @@ local CONFIG = {
     CORE_DMG_BASE = 15,  -- loser core damage, plus per surviving winner part
     CORE_DMG_PER_PART = 3,
     BYE_SCRAP     = 50,  -- odd player out sits the round and gets paid
+}
+
+local BOT_NAMES = {
+    "RUSTBUCKET", "TIN-CAN", "GEARBOX", "SPROCKET",
+    "OILSPILL", "BUCKETHEAD", "SCRAP-JACK", "COGSWORTH",
 }
 
 local function log(fmt, ...)
@@ -47,8 +53,9 @@ function GameServer.new(net, opts)
         dev = dev,
         phase = "lobby",
         round = 0,
-        players = {},  -- clientId -> player
+        players = {},  -- clientId -> player (bots use negative ids)
         joinOrder = {},
+        nextBotId = 0,
     }, GameServer)
 end
 
@@ -72,11 +79,28 @@ function GameServer:activePlayers()
     return out
 end
 
+-- The host is the first connected human; bots never host.
 function GameServer:hostPlayer()
     for _, id in ipairs(self.joinOrder) do
         local p = self.players[id]
-        if p and p.connected then return p end
+        if p and p.connected and not p.isBot then return p end
     end
+end
+
+function GameServer:humanCount()
+    local n = 0
+    for _, p in pairs(self.players) do
+        if p.connected and not p.isBot then n = n + 1 end
+    end
+    return n
+end
+
+function GameServer:seatCount()
+    local n = 0
+    for _, p in pairs(self.players) do
+        if p.connected then n = n + 1 end
+    end
+    return n
 end
 
 function GameServer:lobbyList()
@@ -85,7 +109,8 @@ function GameServer:lobbyList()
     for _, id in ipairs(self.joinOrder) do
         local p = self.players[id]
         if p and p.connected then
-            list[#list + 1] = { id = p.id, name = p.name, host = (p == host) }
+            list[#list + 1] = { id = p.id, name = p.name,
+                host = (p == host), bot = p.isBot or nil }
         end
     end
     return list
@@ -149,6 +174,10 @@ function GameServer:onMessage(id, msg)
     end
     if cmd == P.C2S.START then
         self:handleStart(p)
+    elseif cmd == P.C2S.ADD_BOT then
+        self:handleAddBot(p)
+    elseif cmd == P.C2S.KICK then
+        self:handleKick(p, msg)
     elseif cmd == P.C2S.EQUIP then
         self:handleEquip(p, msg)
     elseif cmd == P.C2S.UNEQUIP then
@@ -164,21 +193,31 @@ function GameServer:onMessage(id, msg)
     end
 end
 
+function GameServer:newPlayer(id, name, isBot)
+    return {
+        id = id, name = sanitizeName(name), connected = true, isBot = isBot,
+        scrap = 0, health = CONFIG.START_HEALTH,
+        inventory = {}, nextUid = 0, loadout = {},
+        ready = false, continued = false, shop = nil, lastSpoils = nil,
+    }
+end
+
 function GameServer:handleJoin(id, msg)
+    -- A structured refusal, so the browser client can walk on to the next
+    -- public server instead of parsing error strings.
     if self.phase ~= "lobby" then
-        self:sendError(id, "game already in progress")
+        self.net:sendTo(id, { cmd = P.S2C.BUSY, reason = "in_game" })
+        return
+    end
+    if self:seatCount() >= CONFIG.MAX_PLAYERS then
+        self.net:sendTo(id, { cmd = P.S2C.BUSY, reason = "full" })
         return
     end
     if self.players[id] then
         self:sendError(id, "already joined")
         return
     end
-    local p = {
-        id = id, name = sanitizeName(msg.name), connected = true,
-        scrap = 0, health = CONFIG.START_HEALTH,
-        inventory = {}, nextUid = 0, loadout = {},
-        ready = false, continued = false, shop = nil, lastSpoils = nil,
-    }
+    local p = self:newPlayer(id, msg.name, false)
     self.players[id] = p
     self.joinOrder[#self.joinOrder + 1] = id
     log("player '%s' joined as client %d", p.name, id)
@@ -186,6 +225,51 @@ function GameServer:handleJoin(id, msg)
         cmd = P.S2C.WELCOME, id = id,
         isHost = (self:hostPlayer() == p),
     })
+    self:broadcastLobby()
+end
+
+function GameServer:handleAddBot(p)
+    if self.phase ~= "lobby" then return end
+    if self:hostPlayer() ~= p then
+        self:sendError(p.id, "only the host can add bots")
+        return
+    end
+    if self:seatCount() >= CONFIG.MAX_PLAYERS then
+        self:sendError(p.id, "the hangar is full")
+        return
+    end
+    self.nextBotId = self.nextBotId - 1
+    local id = self.nextBotId -- negative: can never collide with a socket id
+    local taken = {}
+    for _, pl in pairs(self.players) do taken[pl.name] = true end
+    local name
+    for _, candidate in ipairs(BOT_NAMES) do
+        if not taken[candidate] then name = candidate break end
+    end
+    name = name or ("BOT-" .. tostring(-id))
+    local bot = self:newPlayer(id, name, true)
+    self.players[id] = bot
+    self.joinOrder[#self.joinOrder + 1] = id
+    log("host '%s' added bot '%s'", p.name, bot.name)
+    self:broadcastLobby()
+end
+
+function GameServer:handleKick(p, msg)
+    if self.phase ~= "lobby" then return end
+    if self:hostPlayer() ~= p then
+        self:sendError(p.id, "only the host can kick")
+        return
+    end
+    local target = self.players[tonumber(msg.id)]
+    if not target or not target.isBot then
+        self:sendError(p.id, "can only kick bots")
+        return
+    end
+    self.players[target.id] = nil
+    for i, jid in ipairs(self.joinOrder) do
+        if jid == target.id then table.remove(self.joinOrder, i) break end
+    end
+    log("host '%s' kicked bot '%s'", p.name, target.name)
     self:broadcastLobby()
 end
 
@@ -236,7 +320,46 @@ function GameServer:enterDesign()
         self:sendState(pl)
     end
     log("round %d: design phase", self.round)
+    for _, pl in ipairs(self:activePlayers()) do
+        if pl.isBot then self:botDesign(pl) end
+    end
     self:broadcastPhase()
+    -- If every active player is a bot (all humans eliminated but spectating),
+    -- the round must not stall waiting for a READY that will never come.
+    self:checkAllReady()
+end
+
+------------------------------------------------------------------ bots
+
+-- Greedy build: best six items by raw stats onto the six slots.
+function GameServer:botDesign(p)
+    local ranked = {}
+    for _, entry in ipairs(p.inventory) do
+        local def = ITEMS.byId[entry.itemId]
+        if def then
+            ranked[#ranked + 1] = { uid = entry.uid, score = def.attack + def.health }
+        end
+    end
+    table.sort(ranked, function(a, b) return a.score > b.score end)
+    p.loadout = {}
+    for i, slot in ipairs(SLOTS.order) do
+        if ranked[i] then p.loadout[slot] = ranked[i].uid end
+    end
+    p.ready = true
+end
+
+-- One shop purchase (first affordable), then continue.
+function GameServer:botSpoils(p)
+    for _, offer in ipairs(p.shop or {}) do
+        if not offer.sold and p.scrap >= offer.cost then
+            p.scrap = p.scrap - offer.cost
+            offer.sold = true
+            self:addItem(p, offer.itemId)
+            log("bot '%s' bought %s for %d scrap", p.name, offer.itemId, offer.cost)
+            break
+        end
+    end
+    p.continued = true
 end
 
 function GameServer:handleEquip(p, msg)
@@ -318,6 +441,17 @@ function GameServer:startBattles()
     if i == #active then
         self:resolveBye(active[i])
     end
+
+    -- Bots shop and continue immediately; the round then waits on humans.
+    -- Includes freshly eliminated bots, which owe a CONTINUE like anyone
+    -- else on their final spoils screen.
+    for _, id in ipairs(self.joinOrder) do
+        local p = self.players[id]
+        if p and p.isBot and p.lastSpoils and not p.continued then
+            self:botSpoils(p)
+        end
+    end
+    self:checkAllContinued()
 end
 
 function GameServer:resolveBattle(pa, pb)
@@ -449,11 +583,17 @@ function GameServer:gameOver(winner)
         winnerName = winner and winner.name or "nobody",
     })
     -- Reset to a fresh lobby with whoever is still connected (rematch-ready).
+    -- Disconnected players are purged for good: on a long-running public
+    -- server the roster must not accumulate ghosts.
     self.phase = "lobby"
     self.round = 0
-    for _, id in ipairs(self.joinOrder) do
+    for i = #self.joinOrder, 1, -1 do
+        local id = self.joinOrder[i]
         local p = self.players[id]
-        if p then
+        if p and not p.connected then
+            self.players[id] = nil
+            table.remove(self.joinOrder, i)
+        elseif p then
             p.health = CONFIG.START_HEALTH
             p.scrap = 0
             p.inventory = {}
@@ -467,11 +607,27 @@ function GameServer:gameOver(winner)
     self:broadcastLobby()
 end
 
+-- Back to a completely fresh, empty lobby. Used when the last human leaves:
+-- a public server must always come back up ready for the next drop-in, and
+-- there is no point simulating a bots-only game nobody watches.
+function GameServer:resetAll(why)
+    log("resetting to empty lobby (%s)", why)
+    self.phase = "lobby"
+    self.round = 0
+    self.players = {}
+    self.joinOrder = {}
+end
+
 function GameServer:onDisconnect(id)
     local p = self.players[id]
     if not p then return end
     p.connected = false
     log("player '%s' left", p.name)
+
+    if self:humanCount() == 0 then
+        self:resetAll("no humans connected")
+        return
+    end
 
     if self.phase == "lobby" then
         -- Fully remove lobby leavers so they don't haunt the roster.

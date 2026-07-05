@@ -21,6 +21,7 @@ local toasts = {}
 local previewShotAt, previewQuitAt
 
 local SERVER, BOT -- headless mode drivers
+local LOCALSRV    -- in-process server when the player clicks HOST LOCAL GAME
 
 local function parseArgs(args)
     local out = { port = nil }
@@ -93,6 +94,25 @@ function _G.disconnectToMenu(message)
     MACHINE:transitionTo("menu", message)
 end
 
+-- Spin up (or reuse) an in-process server — the "host as sidecar" from the
+-- README roadmap. One click hosts and plays: no second terminal. The server
+-- lives until the process quits, so leaving to the menu and rejoining (or a
+-- LAN friend connecting to your IP) keeps working.
+-- Returns ok, portOrError.
+function _G.startLocalServer()
+    if LOCALSRV then return true, LOCALSRV.port end
+    local ok, ret = pcall(function()
+        local Server = require("server.init")
+        return Server.new(ARGS.port, { dev = ARGS.dev })
+    end)
+    if not ok then
+        return nil, tostring(ret)
+    end
+    LOCALSRV = ret
+    toast(("Hosting a local server on port %d"):format(LOCALSRV.port))
+    return true, LOCALSRV.port
+end
+
 ------------------------------------------------------------------ net dispatch
 
 local PROTO
@@ -101,11 +121,23 @@ local function handleNet(msg)
     local S = PROTO.S2C
     local cmd = msg.cmd
 
-    if cmd == S.WELCOME then
+    if cmd == S.PING then
+        return -- keepalive, nothing to do
+
+    elseif cmd == S.WELCOME then
         GD.playerId = msg.id
         GD.isHost = msg.isHost
         if MACHINE.currentName == "menu" then
             MACHINE:transitionTo("lobby")
+        end
+
+    elseif cmd == S.BUSY then
+        -- Join refused (mid-game or full). The menu's server scan reacts by
+        -- moving on to the next public server.
+        if MACHINE.currentName == "menu" then
+            MACHINE:emit("serverBusy", msg)
+        else
+            disconnectToMenu("Server is busy.")
         end
 
     elseif cmd == S.LOBBY then
@@ -270,6 +302,10 @@ function love.load(args)
     end
 
     -- ------------------------------------------------ GUI client
+    -- The browser build differs in a few UI spots (no quit, matchmaking
+    -- instead of a raw address field); states check this global.
+    IS_WEB = (love.system and love.system.getOS() == "Web") or false
+
     love.graphics.setDefaultFilter("linear", "linear")
     FONTS = {
         small = love.graphics.newFont(13),
@@ -312,19 +348,24 @@ function love.update(dt)
         return
     end
 
+    -- Pump the sidecar server first so its replies are readable this frame.
+    if LOCALSRV then LOCALSRV:update(dt) end
+
     if NET then
         local msgs, err = NET:update()
         for _, m in ipairs(msgs) do
             handleNet(m)
         end
         if err == "closed" then
+            GD.lastNetError = NET.failReason or "connection closed"
             NET:close()
             NET = nil
             if MACHINE.currentName ~= "menu" and MACHINE.currentName ~= "gameover" then
                 disconnectToMenu("Connection to server lost.")
-            else
+            elseif MACHINE.currentName ~= "menu" then
                 toast("Connection to server lost.", { 0.95, 0.5, 0.4 })
             end
+            -- In the menu the scan/status line reports it; no toast spam.
         end
     end
 

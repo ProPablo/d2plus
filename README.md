@@ -21,21 +21,40 @@ Requires LÖVE 11.x on each machine (use `lovec.exe` on Windows to see console
 logs). All commands run from the repo root.
 
 ```sh
-# 1. dedicated server (headless, no window)
-lovec . --server            # optional: --port 12345
+# quickest: one process hosts and plays
+lovec .                     # click HOST LOCAL GAME (server runs in-process;
+                            # friends join your IP, bots fill empty seats)
 
-# 2. two or more clients
+# or the classic dedicated-server way
+lovec . --server            # optional: --port 12345
 lovec .                     # then enter the server's IP and hit CONNECT
 lovec . --connect 127.0.0.1 # or auto-connect from the CLI
 ```
 
 The **first client to join is the host** and gets the START GAME button once at
-least 2 players are in the lobby.
+least 2 players are in the lobby. The host can also **ADD BOT** to fill seats
+with server-side bots (they build, fight, and shop on their own — and count
+toward the 2-player minimum, so one human + one bot is a valid game).
+
+### Browser build
+
+The game also runs in the browser via [love.js](https://github.com/Davidobot/love.js):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\build_web.ps1   # -> deploy/web-build/
+```
+
+On the web the menu shows **FIND MATCH** instead of an address field: it walks
+the public server list (`PUBLIC_SERVERS` in `src/net/protocol.lua`) and joins
+the first server with an open lobby — servers that are mid-game or full answer
+`busy` and the scan moves on. Hosting, nginx WSS proxying, and pm2 are covered
+in `deploy/DEPLOY.md`.
 
 ### Dev / test modes
 
 ```sh
-lovec . --selftest            # unit tests: json, protocol, items, battle sim
+lovec . --selftest            # unit tests: json, protocol, items, battle sim,
+                              #   websocket framing, bots, transport loopback
 lovec . --bot ALICE           # headless bot client (plays a whole game)
 lovec . --preview design      # boot a screen with mock data, save a screenshot
                               #   (design | battle | spoils | menu | lobby)
@@ -89,8 +108,10 @@ src/
   botclient.lua          headless test client
   selftest.lua           unit tests
   net/
-    protocol.lua         message constants + newline-delimited JSON framing
-    client.lua           non-blocking TCP client
+    protocol.lua         message constants + newline-delimited JSON framing,
+                         public server list for web matchmaking
+    client.lua           non-blocking TCP client (async connect on web, where
+                         Emscripten turns the socket into a WebSocket)
   data/
     items.lua            the design-doc item table + shop/starter rolls
   game/
@@ -101,9 +122,17 @@ src/
   states/                one file per screen: menu, lobby, design, battle,
                          spoils, gameover
 server/
-  init.lua               TCP transport shell (accept/read/frame) — NO love.*
-  game_server.lua        authoritative game rules & phase flow — NO love.*
-  standalone.lua         run the server under plain Lua
+  init.lua               transport shell (accept/read/frame) — NO love.*;
+                         raw TCP and WebSocket on the same port, autodetected
+  websocket.lua          pure-Lua RFC 6455: sha1/base64/handshake/frames
+  game_server.lua        authoritative game rules & phase flow — NO love.*;
+                         server-side bots live here too
+  standalone.lua         run the server under plain Lua (what pm2 runs)
+deploy/
+  build_web.ps1          package game.love and build the love.js bundle
+  ecosystem.config.js    pm2: three public servers (d2-1/2/3)
+  nginx-d2plus.conf      WSS 7770-7772 -> 127.0.0.1:7780-7782
+  DEPLOY.md              the full VPS + browser hosting guide
 ```
 
 ### Networking
@@ -113,6 +142,12 @@ same RPC convention as the previous jam (docs/prev_game_jam.md), but TCP
 instead of UDP because this game is turn-based: reliable ordered delivery is
 exactly what a lockstep phase flow wants, and there is no realtime state to
 interpolate.
+
+The browser build speaks the exact same protocol: love.js/Emscripten turns
+each luasocket TCP connection into a WebSocket (binary subprotocol), and the
+server detects per connection whether it is talking to raw TCP bytes or
+WebSocket frames (`server/websocket.lua`). One server process serves both
+kinds of client at once.
 
 The server is **composable by design**: `server/` never touches `love.*`, so
 the same module runs headless under LÖVE, under plain Lua, or — the intended

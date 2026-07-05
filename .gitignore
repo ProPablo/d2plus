@@ -1,1 +1,6 @@
 game_assets
+deploy/.stage/
+deploy/.out-tmp/
+deploy/.tools/
+deploy/web-build/
+deploy/game.love

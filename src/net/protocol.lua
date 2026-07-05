@@ -11,10 +11,23 @@ local P = {}
 
 P.DEFAULT_PORT = 12345
 
+-- The public hangars the browser build walks through looking for an open
+-- lobby ("first available server"). These are the nginx WSS ports; each one
+-- proxies to a pm2-managed server process (see deploy/DEPLOY.md). The web
+-- client connects with plain luasocket — Emscripten turns that into
+-- wss://host:port/ automatically.
+P.PUBLIC_SERVERS = {
+    { host = "static.kongroo.xyz", port = 7770 },
+    { host = "static.kongroo.xyz", port = 7771 },
+    { host = "static.kongroo.xyz", port = 7772 },
+}
+
 -- client -> server
 P.C2S = {
     JOIN     = "join",      -- { name }
     START    = "start",     -- host only, from lobby
+    ADD_BOT  = "addBot",    -- host only, from lobby: seat a server-side bot
+    KICK     = "kick",      -- host only, from lobby: { id } (bots only)
     EQUIP    = "equip",     -- { slot, uid }
     UNEQUIP  = "unequip",   -- { slot }
     READY    = "ready",     -- design phase done
@@ -24,8 +37,13 @@ P.C2S = {
 
 -- server -> client
 P.S2C = {
+    PING     = "ping",      -- keepalive; clients ignore it. Exists so that a
+                            -- send to a dead peer fails and reaps the zombie:
+                            -- Windows luasocket swallows ECONNRESET on recv,
+                            -- so reads alone never notice an RST-closed peer.
     WELCOME  = "welcome",   -- { id, isHost }
-    LOBBY    = "lobby",     -- { players = [{id,name,host}] }
+    BUSY     = "busy",      -- join refused: { reason = "in_game" | "full" }
+    LOBBY    = "lobby",     -- { players = [{id,name,host,bot}] }
     PHASE    = "phase",     -- { phase, round, readyCount, total }
     STATE    = "state",     -- private: { scrap, health, round, inventory, loadout }
     BATTLE   = "battle",    -- full battle script, see server/game_server.lua
