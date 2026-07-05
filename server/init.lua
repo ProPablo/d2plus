@@ -19,7 +19,7 @@ local function log(fmt, ...)
     print(("[server] " .. fmt):format(...))
 end
 
-function Server.new(port)
+function Server.new(port, opts)
     port = port or PROTO.DEFAULT_PORT
     local sock, err = socket.bind("*", port)
     if not sock then
@@ -32,7 +32,7 @@ function Server.new(port)
         clients = {},   -- id -> { sock, buf, id }
         nextId = 1,
     }, Server)
-    self.game = GameServer.new(self)
+    self.game = GameServer.new(self, opts)
     log("listening on TCP port %d", port)
     return self
 end

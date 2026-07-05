@@ -21,6 +21,7 @@ GameServer.__index = GameServer
 local CONFIG = {
     MIN_PLAYERS   = 2,
     START_SCRAP   = 100,
+    DEV_SCRAP     = 9999, -- starting scrap in dev mode
     START_HEALTH  = 100,
     SHOP_SIZE     = 4,
     UBI_SCRAP     = 40,  -- everyone earns scrap each round ("universal basic income")
@@ -35,10 +36,15 @@ local function log(fmt, ...)
     print(("[game] " .. fmt):format(...))
 end
 
-function GameServer.new(net)
+function GameServer.new(net, opts)
     math.randomseed(os.time())
+    local dev = opts and opts.dev or false
+    if dev then
+        log("DEV MODE: players start with every item and %d scrap", CONFIG.DEV_SCRAP)
+    end
     return setmetatable({
         net = net,
+        dev = dev,
         phase = "lobby",
         round = 0,
         players = {},  -- clientId -> player
@@ -196,13 +202,20 @@ function GameServer:handleStart(p)
     end
     log("host '%s' started the game with %d players", p.name, #active)
     for _, pl in ipairs(active) do
-        pl.scrap = CONFIG.START_SCRAP
+        pl.scrap = self.dev and CONFIG.DEV_SCRAP or CONFIG.START_SCRAP
         pl.health = CONFIG.START_HEALTH
         pl.inventory = {}
         pl.nextUid = 0
         pl.loadout = {}
-        for _, itemId in ipairs(ITEMS.starterInventory()) do
-            self:addItem(pl, itemId)
+        if self.dev then
+            -- Dev mode: one of everything, for prototyping builds.
+            for _, it in ipairs(ITEMS.list) do
+                self:addItem(pl, it.id)
+            end
+        else
+            for _, itemId in ipairs(ITEMS.starterInventory()) do
+                self:addItem(pl, itemId)
+            end
         end
     end
     self.round = 1

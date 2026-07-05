@@ -7,6 +7,9 @@
 --   lovec . --selftest          run unit tests and exit
 --   lovec . --preview STATE     boot a screen with mock data, save screenshot
 --   lovec . --connect IP        client, auto-connect on boot
+--   --dev                       with --server: every player starts with one of
+--                               every item and a pile of scrap (prototyping).
+--                               With --preview: the mock inventory holds all items.
 --
 -- Convention note: a handful of documented globals (GD, NET, MACHINE, FONTS,
 -- ARGS) are shared with the state files, same spirit as the previous jam but
@@ -34,6 +37,8 @@ local function parseArgs(args)
             end
         elseif a == "--selftest" then
             out.selftest = true
+        elseif a == "--dev" then
+            out.dev = true
         elseif a == "--preview" then
             i = i + 1
             out.preview = args[i] or "design"
@@ -177,8 +182,12 @@ local function setupPreview(which)
         GD.inventory[#GD.inventory + 1] = { uid = uid, itemId = itemId }
         return uid
     end
-    for _, id in ipairs(ITEMS.starterInventory()) do inv(id) end
-    inv("light_cannon"); inv("assault_armor"); inv("inflatable_decoy")
+    if ARGS.dev then
+        for _, it in ipairs(ITEMS.list) do inv(it.id) end
+    else
+        for _, id in ipairs(ITEMS.starterInventory()) do inv(id) end
+        inv("light_cannon"); inv("assault_armor"); inv("inflatable_decoy")
+    end
 
     GD.loadout = {
         head = 1, torso = 7, arm_l = 2, leg_l = 4, leg_r = 8,
@@ -245,7 +254,7 @@ function love.load(args)
     if ARGS.server then
         MODE = "server"
         local Server = require("server.init")
-        SERVER = Server.new(ARGS.port)
+        SERVER = Server.new(ARGS.port, { dev = ARGS.dev })
         return
     end
 
@@ -376,6 +385,10 @@ end
 
 function love.keypressed(key)
     if MODE == "client" then MACHINE:emit("keypressed", key) end
+end
+
+function love.wheelmoved(dx, dy)
+    if MODE == "client" then MACHINE:emit("wheelmoved", dx, dy) end
 end
 
 function love.textinput(t)

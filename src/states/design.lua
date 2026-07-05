@@ -30,6 +30,7 @@ function design:onEnter()
     self.t = 0
     self.selectedUid = nil
     self.drag = nil
+    self.invScroll = 0
     self.sentReady = false
     self.mech = MechView.new({ x = 645, y = 330, facing = 1, scale = 0.95 })
 
@@ -153,18 +154,34 @@ function design:drawSlotRows(mx, my)
     end
 end
 
+-- Grid cells live in a scrollable viewport (a full dev-mode inventory is
+-- taller than the panel).
+local INV_VIEW = { y = INV.y + 26, h = INV.h - 34 }
+
+function design:invMaxScroll()
+    local rows = math.ceil(#GD.inventory / INV.cols)
+    local content = rows * (INV.cell + 3) - 3
+    return math.max(0, content + 4 - INV_VIEW.h)
+end
+
 function design:invCellRect(i)
     local col = (i - 1) % INV.cols
     local row = math.floor((i - 1) / INV.cols)
-    return INV.x + 10 + col * (INV.cell + 3), INV.y + 30 + row * (INV.cell + 3), INV.cell, INV.cell
+    return INV.x + 10 + col * (INV.cell + 3),
+        INV.y + 30 + row * (INV.cell + 3) - self.invScroll, INV.cell, INV.cell
+end
+
+function design:invCellVisible(y, h)
+    return y + h > INV_VIEW.y and y < INV_VIEW.y + INV_VIEW.h
 end
 
 function design:drawInventory(mx, my)
     UTIL.drawPanel(INV.x, INV.y, INV.w, INV.h, "INVENTORY")
+    love.graphics.setScissor(INV.x + 1, INV_VIEW.y, INV.w - 2, INV_VIEW.h)
     for i, e in ipairs(GD.inventory) do
         local x, y, w, h = self:invCellRect(i)
         local def = ITEMS.byId[e.itemId]
-        if def then
+        if def and self:invCellVisible(y, h) then
             local equippedSlot = slotOfUid(e.uid)
             local selected = self.selectedUid == e.uid
             local hover = UTIL.pointInRect(mx, my, x, y, w, h)
@@ -186,6 +203,18 @@ function design:drawInventory(mx, my)
                 love.graphics.printf(SLOTS.labels[equippedSlot], x, y + h - 16, w, "center")
             end
         end
+    end
+    love.graphics.setScissor()
+
+    local maxScroll = self:invMaxScroll()
+    if maxScroll > 0 then
+        local track = INV_VIEW.h - 8
+        local knob = math.max(24, track * INV_VIEW.h / (INV_VIEW.h + maxScroll))
+        local ky = INV_VIEW.y + 4 + (track - knob) * (self.invScroll / maxScroll)
+        love.graphics.setColor(UTIL.colors.outline)
+        love.graphics.rectangle("fill", INV.x + INV.w - 7, INV_VIEW.y + 4, 3, track, 2, 2)
+        love.graphics.setColor(UTIL.colors.accent)
+        love.graphics.rectangle("fill", INV.x + INV.w - 7, ky, 3, knob, 2, 2)
     end
 end
 
@@ -283,15 +312,17 @@ function design:mousepressed(mx, my, btn)
     end
     if btn ~= 1 then return end
 
-    -- Pick up from the inventory...
-    for i, e in ipairs(GD.inventory) do
-        local x, y, w, h = self:invCellRect(i)
-        if UTIL.pointInRect(mx, my, x, y, w, h) then
-            local def = ITEMS.byId[e.itemId]
-            if def then
-                self.drag = { uid = e.uid, def = def, from = "inventory", px = mx, py = my }
+    -- Pick up from the inventory (only through the scrolled viewport)...
+    if UTIL.pointInRect(mx, my, INV.x, INV_VIEW.y, INV.w, INV_VIEW.h) then
+        for i, e in ipairs(GD.inventory) do
+            local x, y, w, h = self:invCellRect(i)
+            if UTIL.pointInRect(mx, my, x, y, w, h) then
+                local def = ITEMS.byId[e.itemId]
+                if def then
+                    self.drag = { uid = e.uid, def = def, from = "inventory", px = mx, py = my }
+                end
+                return
             end
-            return
         end
     end
 
@@ -336,6 +367,13 @@ function design:mousereleased(mx, my, btn)
     if slot and self.selectedUid and not self.sentReady then
         netSend({ cmd = PROTO.C2S.EQUIP, slot = slot, uid = self.selectedUid })
         self.selectedUid = nil
+    end
+end
+
+function design:wheelmoved(_, dy)
+    local mx, my = love.mouse.getPosition()
+    if UTIL.pointInRect(mx, my, INV.x, INV.y, INV.w, INV.h) then
+        self.invScroll = UTIL.clamp(self.invScroll - dy * 40, 0, self:invMaxScroll())
     end
 end
 
