@@ -1,0 +1,13 @@
+{
+    "runtime.version": "LuaJIT",
+    "diagnostics.globals": [
+        "love",
+        "FONTS",
+        "GD",
+        "NET",
+        "MACHINE",
+        "ARGS",
+        "arg"
+    ],
+    "workspace.ignoreDir": ["game_assets", "docs"]
+}
