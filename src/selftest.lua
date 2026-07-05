@@ -96,6 +96,41 @@ local function testItems()
     check(starterOk, "starter inventory is 6 valid items")
 end
 
+local function testDevMode()
+    print("game_server dev mode:")
+    local GameServer = require("server.game_server")
+    local stubNet = { sendTo = function() end, broadcast = function() end }
+
+    local function startedServer(opts)
+        local gs = GameServer.new(stubNet, opts)
+        gs:onMessage(1, { cmd = PROTO.C2S.JOIN, name = "ALICE" })
+        gs:onMessage(2, { cmd = PROTO.C2S.JOIN, name = "BOB" })
+        gs:onMessage(1, { cmd = PROTO.C2S.START })
+        return gs
+    end
+
+    local gs = startedServer({ dev = true })
+    check(gs.phase == "design", "dev game starts into design phase")
+    local ok = true
+    for id = 1, 2 do
+        local p = gs.players[id]
+        local owned = {}
+        for _, entry in ipairs(p.inventory) do
+            owned[entry.itemId] = (owned[entry.itemId] or 0) + 1
+        end
+        for _, it in ipairs(ITEMS.list) do
+            if owned[it.id] ~= 1 then ok = false end
+        end
+        if #p.inventory ~= #ITEMS.list then ok = false end
+        if p.scrap <= 100 then ok = false end
+    end
+    check(ok, "dev mode grants each player exactly one of every item + scrap")
+
+    gs = startedServer(nil)
+    check(#gs.players[1].inventory == 6 and gs.players[1].scrap == 100,
+        "without dev mode the starter inventory is unchanged")
+end
+
 local function fullLoadout(ids)
     local out = {}
     for i, slot in ipairs(SLOTS.order) do
@@ -140,6 +175,7 @@ function M.run()
     testJson()
     testProtocol()
     testItems()
+    testDevMode()
     testSim()
     if failures == 0 then
         print("==== ALL TESTS PASSED ====")

@@ -39,7 +39,11 @@ lovec . --selftest            # unit tests: json, protocol, items, battle sim
 lovec . --bot ALICE           # headless bot client (plays a whole game)
 lovec . --preview design      # boot a screen with mock data, save a screenshot
                               #   (design | battle | spoils | menu | lobby)
+lovec . --server --dev        # DEV MODE server: every player starts with one of
+                              #   every item + 9999 scrap (build prototyping)
+lovec . --preview design --dev # the preview mock inventory holds all items too
 lua server/standalone.lua     # server under plain Lua (needs luasocket)
+                              #   (also accepts a port and --dev)
 ```
 
 A full end-to-end smoke test on one machine:
