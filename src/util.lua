@@ -113,4 +113,36 @@ function UTIL.hpColor(frac)
     return UTIL.colors.bad
 end
 
+-- Floating item card near the cursor: name, tier/type, stats, full ability
+-- text. Used wherever an item is shown without the design screen's big detail
+-- panel (spoils shop, starting-item draft). `tierColor` is passed in so this
+-- stays free of the item-data dependency. Clamped to stay on-screen.
+function UTIL.drawItemTooltip(def, mx, my, tierColor)
+    local c = UTIL.colors
+    local W, H = love.graphics.getWidth(), love.graphics.getHeight()
+    local w = 300
+    local _, wrapped = FONTS.small:getWrap(def.ability, w - 24)
+    local h = 96 + #wrapped * FONTS.small:getHeight()
+    local x = UTIL.clamp(mx + 18, 6, W - w - 6)
+    local y = UTIL.clamp(my + 18, 6, H - h - 6)
+
+    love.graphics.setColor(0.05, 0.06, 0.09, 0.97)
+    love.graphics.rectangle("fill", x, y, w, h, 6, 6)
+    love.graphics.setColor(c.outline)
+    love.graphics.rectangle("line", x, y, w, h, 6, 6)
+
+    love.graphics.setFont(FONTS.med)
+    love.graphics.setColor(c.text)
+    love.graphics.print(def.name, x + 12, y + 8)
+    love.graphics.setFont(FONTS.small)
+    love.graphics.setColor((tierColor and tierColor[def.tier]) or c.dim)
+    love.graphics.print(def.tier:upper() .. "  /  " .. def.itemType:upper(), x + 12, y + 34)
+    love.graphics.setColor(c.warn)
+    love.graphics.print(
+        ("ATK %d    HP %d    AGR %d"):format(def.attack, def.health, def.aggro),
+        x + 12, y + 54)
+    love.graphics.setColor(c.dim)
+    love.graphics.printf(def.ability, x + 12, y + 76, w - 24, "left")
+end
+
 return UTIL

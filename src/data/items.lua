@@ -189,6 +189,8 @@ function ITEMS.rollShop(round, n, rng)
 end
 
 -- Starting kit: every early item plus one random mid item for flavour.
+-- (Retained for reference / possible future modes; the live non-dev game now
+-- uses the single-pick draft below so players start from scratch.)
 function ITEMS.starterInventory(rng)
     rng = rng or math.random
     local ids = {}
@@ -198,6 +200,28 @@ function ITEMS.starterInventory(rng)
     local mids = ITEMS.byTier.mid
     ids[#ids + 1] = mids[rng(#mids)].id
     return ids
+end
+
+-- The opening decision: `n` distinct early-tier parts to choose one from.
+-- Players start owning nothing, then pick exactly one of these — a real
+-- fork in the road (the early items trade attack vs health vs aggro), and a
+-- true from-scratch start. Returns a list of item ids.
+function ITEMS.draftChoices(n, rng)
+    rng = rng or math.random
+    local pool = {}
+    for _, it in ipairs(ITEMS.byTier.early) do
+        pool[#pool + 1] = it.id
+    end
+    -- Fisher-Yates shuffle, then take the first n (or all if fewer exist).
+    for i = #pool, 2, -1 do
+        local j = rng(i)
+        pool[i], pool[j] = pool[j], pool[i]
+    end
+    local out = {}
+    for i = 1, math.min(n, #pool) do
+        out[i] = pool[i]
+    end
+    return out
 end
 
 return ITEMS

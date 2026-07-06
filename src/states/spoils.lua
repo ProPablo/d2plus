@@ -87,6 +87,8 @@ function spoils:draw()
     love.graphics.printf("your scrap: " .. tostring(GD.scrap), W / 2 - 340, 222, 680, "center")
 
     -- Shop cards.
+    local mx, my = love.mouse.getPosition()
+    local hoverDef = nil
     for i, offer in ipairs(sp.shop or {}) do
         local btn = self.buyBtns[i]
         if btn then
@@ -94,6 +96,11 @@ function spoils:draw()
             local def = ITEMS.byId[offer.itemId]
             UTIL.drawPanel(x, CARD_Y, CARD_W, CARD_H)
             if def then
+                -- Hovering the card body (not the BUY button) reveals the
+                -- item's description — spoils showed only the stat line before.
+                if UTIL.pointInRect(mx, my, x, CARD_Y, CARD_W, CARD_H - 52) then
+                    hoverDef = def
+                end
                 local tc = ITEMS.tierColor[def.tier]
                 love.graphics.setColor(tc)
                 love.graphics.setFont(FONTS.small)
@@ -118,7 +125,18 @@ function spoils:draw()
         end
     end
 
+    if #(sp.shop or {}) > 0 then
+        love.graphics.setFont(FONTS.small)
+        love.graphics.setColor(c.dim)
+        love.graphics.printf("hover a part to read what it does", 0, CARD_Y + CARD_H + 8, W, "center")
+    end
+
     self.continueBtn:draw()
+
+    -- Tooltip last, so it floats above the cards and the hint.
+    if hoverDef then
+        UTIL.drawItemTooltip(hoverDef, mx, my, ITEMS.tierColor)
+    end
     love.graphics.setColor(1, 1, 1)
 end
 

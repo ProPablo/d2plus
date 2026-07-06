@@ -4,3 +4,5 @@ deploy/.out-tmp/
 deploy/.tools/
 deploy/web-build/
 deploy/game.love
+
+deploy/web-build.zip

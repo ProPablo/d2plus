@@ -21,6 +21,7 @@ GameServer.__index = GameServer
 local CONFIG = {
     MIN_PLAYERS   = 2,
     MAX_PLAYERS   = 8,   -- lobby seats (humans + bots)
+    DRAFT_SIZE    = 3,   -- starting-item choices offered at game start
     START_SCRAP   = 100,
     DEV_SCRAP     = 9999, -- starting scrap in dev mode
     START_HEALTH  = 100,
@@ -134,13 +135,14 @@ end
 
 function GameServer:broadcastPhase()
     local active = self:activePlayers()
-    local ready = 0
+    local ready, picked = 0, 0
     for _, p in ipairs(active) do
         if p.ready then ready = ready + 1 end
+        if p.picked then picked = picked + 1 end
     end
     self.net:broadcast({
         cmd = P.S2C.PHASE, phase = self.phase, round = self.round,
-        readyCount = ready, total = #active,
+        readyCount = ready, total = #active, pickedCount = picked,
     })
 end
 
@@ -178,6 +180,8 @@ function GameServer:onMessage(id, msg)
         self:handleAddBot(p)
     elseif cmd == P.C2S.KICK then
         self:handleKick(p, msg)
+    elseif cmd == P.C2S.PICK then
+        self:handlePick(p, msg)
     elseif cmd == P.C2S.EQUIP then
         self:handleEquip(p, msg)
     elseif cmd == P.C2S.UNEQUIP then
@@ -199,6 +203,7 @@ function GameServer:newPlayer(id, name, isBot)
         scrap = 0, health = CONFIG.START_HEALTH,
         inventory = {}, nextUid = 0, loadout = {},
         ready = false, continued = false, shop = nil, lastSpoils = nil,
+        picked = false, draft = nil,
     }
 end
 
@@ -291,18 +296,87 @@ function GameServer:handleStart(p)
         pl.inventory = {}
         pl.nextUid = 0
         pl.loadout = {}
+        pl.picked = false
+        pl.draft = nil
         if self.dev then
-            -- Dev mode: one of everything, for prototyping builds.
+            -- Dev mode: one of everything, for prototyping builds — no draft.
             for _, it in ipairs(ITEMS.list) do
                 self:addItem(pl, it.id)
             end
-        else
-            for _, itemId in ipairs(ITEMS.starterInventory()) do
-                self:addItem(pl, itemId)
-            end
         end
+        -- Non-dev: players own nothing yet. They draft one starting part in
+        -- enterDraft() — a real from-scratch opening decision.
     end
     self.round = 1
+    if self.dev then
+        self:enterDesign()
+    else
+        self:enterDraft()
+    end
+end
+
+------------------------------------------------------------------ draft
+
+function GameServer:enterDraft()
+    self.phase = "draft"
+    for _, pl in ipairs(self:activePlayers()) do
+        pl.picked = false
+        pl.draft = ITEMS.draftChoices(CONFIG.DRAFT_SIZE)
+        if not pl.isBot then self:sendDraft(pl) end
+    end
+    log("round %d: starting-item draft", self.round)
+    self:broadcastPhase()
+    -- Bots choose instantly; humans choose in the UI.
+    for _, pl in ipairs(self:activePlayers()) do
+        if pl.isBot then self:botDraft(pl) end
+    end
+    self:checkAllPicked()
+end
+
+function GameServer:sendDraft(p)
+    self.net:sendTo(p.id, {
+        cmd = P.S2C.DRAFT, round = self.round, choices = p.draft,
+    })
+end
+
+function GameServer:handlePick(p, msg)
+    if self.phase ~= "draft" or p.picked then return end
+    local idx = tonumber(msg.index)
+    local itemId = p.draft and idx and p.draft[idx]
+    if not itemId then
+        self:sendError(p.id, "invalid pick")
+        return
+    end
+    self:addItem(p, itemId)
+    p.picked = true
+    log("'%s' drafted %s", p.name, itemId)
+    self:sendState(p)
+    self:broadcastPhase()
+    self:checkAllPicked()
+end
+
+-- Bot's opening pick: the highest raw-stat option (same greed as botDesign).
+function GameServer:botDraft(p)
+    if p.picked then return end
+    local bestId, bestScore
+    for _, id in ipairs(p.draft or {}) do
+        local def = ITEMS.byId[id]
+        local score = def and (def.attack + def.health) or -1
+        if not bestScore or score > bestScore then
+            bestScore, bestId = score, id
+        end
+    end
+    if bestId then self:addItem(p, bestId) end
+    p.picked = true
+end
+
+function GameServer:checkAllPicked()
+    if self.phase ~= "draft" then return end
+    local active = self:activePlayers()
+    if #active == 0 then return end
+    for _, pl in ipairs(active) do
+        if not pl.picked then return end
+    end
     self:enterDesign()
 end
 
@@ -602,6 +676,8 @@ function GameServer:gameOver(winner)
             p.continued = false
             p.shop = nil
             p.lastSpoils = nil
+            p.picked = false
+            p.draft = nil
         end
     end
     self:broadcastLobby()
@@ -646,7 +722,9 @@ function GameServer:onDisconnect(id)
         return
     end
     -- Don't let a leaver stall the phase gates.
-    if self.phase == "design" then
+    if self.phase == "draft" then
+        self:checkAllPicked()
+    elseif self.phase == "design" then
         self:checkAllReady()
     elseif self.phase == "spoils" then
         self:checkAllContinued()

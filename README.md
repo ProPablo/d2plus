@@ -131,7 +131,7 @@ server/
 deploy/
   build_web.ps1          package game.love and build the love.js bundle
   ecosystem.config.js    pm2: three public servers (d2-1/2/3)
-  nginx-d2plus.conf      WSS 7770-7772 -> 127.0.0.1:7780-7782
+  nginx-d2plus.conf      WSS 8790-8792 -> 127.0.0.1:8800-8802
   DEPLOY.md              the full VPS + browser hosting guide
 ```
 

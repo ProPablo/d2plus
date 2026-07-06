@@ -66,10 +66,11 @@ local function freshGameData()
         playerId = nil, isHost = false, name = "",
         players = {},                 -- lobby roster
         phase = "menu", round = 0,
-        readyCount = 0, total = 0,
+        readyCount = 0, total = 0, pickedCount = 0,
         scrap = 0, health = 0,
         inventory = {},               -- [{uid, itemId}]
         loadout = {},                 -- slot -> uid
+        draft = nil,                  -- starting-item choices { choices, round }
         lastSpoils = nil, gameover = nil, pendingGameover = false,
     }
 end
@@ -153,12 +154,21 @@ local function handleNet(msg)
         GD.inventory = msg.inventory or {}
         GD.loadout = msg.loadout or {}
 
+    elseif cmd == S.DRAFT then
+        GD.draft = { choices = msg.choices or {}, round = msg.round }
+        if MACHINE.currentName ~= "draft" then
+            MACHINE:transitionTo("draft")
+        end
+
     elseif cmd == S.PHASE then
         GD.phase = msg.phase
         GD.round = msg.round
         GD.readyCount = msg.readyCount or 0
         GD.total = msg.total or 0
-        if msg.phase == "design" and MACHINE.currentName ~= "design" then
+        GD.pickedCount = msg.pickedCount or 0
+        if msg.phase == "draft" and MACHINE.currentName ~= "draft" then
+            MACHINE:transitionTo("draft")
+        elseif msg.phase == "design" and MACHINE.currentName ~= "design" then
             MACHINE:transitionTo("design")
         end
 
@@ -257,12 +267,20 @@ local function setupPreview(which)
             shop = ITEMS.rollShop(2, 4), bye = false,
         }
         MACHINE:transitionTo("spoils")
+        -- Park the cursor over the first shop card so the screenshot shows
+        -- the new item-description tooltip.
+        love.mouse.setPosition(277, 400)
         previewShotAt = 0.8
     elseif which == "menu" then
         MACHINE:transitionTo("menu")
         previewShotAt = 0.8
     elseif which == "lobby" then
         MACHINE:transitionTo("lobby")
+        previewShotAt = 0.8
+    elseif which == "draft" then
+        GD.draft = { choices = { "butter_knife", "food_cloche", "fork" }, round = 1 }
+        GD.pickedCount, GD.total = 0, 2
+        MACHINE:transitionTo("draft")
         previewShotAt = 0.8
     else
         MACHINE:transitionTo("design")
@@ -321,6 +339,7 @@ function love.load(args)
     MACHINE = sm.StateMachine.new()
     MACHINE:addState("menu", require("src.states.menu"))
     MACHINE:addState("lobby", require("src.states.lobby"))
+    MACHINE:addState("draft", require("src.states.draft"))
     MACHINE:addState("design", require("src.states.design"))
     MACHINE:addState("battle", require("src.states.battle"))
     MACHINE:addState("spoils", require("src.states.spoils"))

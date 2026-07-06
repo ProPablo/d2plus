@@ -127,8 +127,26 @@ local function testDevMode()
     check(ok, "dev mode grants each player exactly one of every item + scrap")
 
     gs = startedServer(nil)
-    check(#gs.players[1].inventory == 6 and gs.players[1].scrap == 100,
-        "without dev mode the starter inventory is unchanged")
+    check(gs.phase == "draft" and #gs.players[1].inventory == 0
+        and gs.players[1].scrap == 100
+        and gs.players[1].draft and #gs.players[1].draft == 3,
+        "non-dev start: no items, 3 draft choices, starting scrap intact")
+    -- Each human drafts one part; two picks close the gate into design.
+    gs:onMessage(1, { cmd = PROTO.C2S.PICK, index = 1 })
+    gs:onMessage(2, { cmd = PROTO.C2S.PICK, index = 2 })
+    check(gs.phase == "design"
+        and #gs.players[1].inventory == 1 and #gs.players[2].inventory == 1,
+        "after drafting, each player owns exactly one starting part")
+
+    -- A pick outside the offered choices is rejected.
+    local gs2 = startedServer(nil)
+    gs2:onMessage(1, { cmd = PROTO.C2S.PICK, index = 99 })
+    check(gs2.phase == "draft" and #gs2.players[1].inventory == 0,
+        "an out-of-range draft pick is refused")
+    -- Can't pick twice.
+    gs2:onMessage(1, { cmd = PROTO.C2S.PICK, index = 1 })
+    gs2:onMessage(1, { cmd = PROTO.C2S.PICK, index = 1 })
+    check(#gs2.players[1].inventory == 1, "a player can only draft once")
 end
 
 local function fullLoadout(ids)
@@ -263,13 +281,20 @@ local function testBotsAndMatchmaking()
     check(#gs:lobbyList() == 3, "host kicked a bot")
 
     gs:onMessage(1, { cmd = PROTO.C2S.START })
-    check(gs.phase == "design", "game started with a bot in it")
+    check(gs.phase == "draft", "non-dev start enters the starting-item draft")
     local bot = gs.players[botIds[1]]
-    check(bot.ready and next(bot.loadout) ~= nil, "bot equipped itself and readied up")
+    check(bot.picked and #bot.inventory == 1, "bot auto-drafted a starting part")
 
+    -- A latecomer is refused during the draft too (game already in progress).
     gs:onMessage(99, { cmd = PROTO.C2S.JOIN, name = "LATE" })
     local busy = lastTo(99, PROTO.S2C.BUSY)
-    check(busy and busy.reason == "in_game", "mid-game join answered with BUSY in_game")
+    check(busy and busy.reason == "in_game", "mid-draft join answered with BUSY in_game")
+
+    -- Humans draft; that closes the gate into design (bot then equips/readies).
+    gs:onMessage(1, { cmd = PROTO.C2S.PICK, index = 1 })
+    gs:onMessage(2, { cmd = PROTO.C2S.PICK, index = 1 })
+    check(gs.phase == "design", "everyone drafted -> design phase")
+    check(bot.ready and next(bot.loadout) ~= nil, "bot equipped itself and readied up")
 
     gs:onMessage(1, { cmd = PROTO.C2S.READY })
     gs:onMessage(2, { cmd = PROTO.C2S.READY })

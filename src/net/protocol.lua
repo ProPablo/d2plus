@@ -17,9 +17,9 @@ P.DEFAULT_PORT = 12345
 -- client connects with plain luasocket — Emscripten turns that into
 -- wss://host:port/ automatically.
 P.PUBLIC_SERVERS = {
-    { host = "static.kongroo.xyz", port = 7770 },
-    { host = "static.kongroo.xyz", port = 7771 },
-    { host = "static.kongroo.xyz", port = 7772 },
+    { host = "static.kongroo.xyz", port = 8790 },
+    { host = "static.kongroo.xyz", port = 8791 },
+    { host = "static.kongroo.xyz", port = 8792 },
 }
 
 -- client -> server
@@ -28,6 +28,7 @@ P.C2S = {
     START    = "start",     -- host only, from lobby
     ADD_BOT  = "addBot",    -- host only, from lobby: seat a server-side bot
     KICK     = "kick",      -- host only, from lobby: { id } (bots only)
+    PICK     = "pick",      -- { index } into the starting-item draft choices
     EQUIP    = "equip",     -- { slot, uid }
     UNEQUIP  = "unequip",   -- { slot }
     READY    = "ready",     -- design phase done
@@ -44,7 +45,8 @@ P.S2C = {
     WELCOME  = "welcome",   -- { id, isHost }
     BUSY     = "busy",      -- join refused: { reason = "in_game" | "full" }
     LOBBY    = "lobby",     -- { players = [{id,name,host,bot}] }
-    PHASE    = "phase",     -- { phase, round, readyCount, total }
+    DRAFT    = "draft",     -- pick a starting part: { choices = [itemId], round }
+    PHASE    = "phase",     -- { phase, round, readyCount, total, pickedCount }
     STATE    = "state",     -- private: { scrap, health, round, inventory, loadout }
     BATTLE   = "battle",    -- full battle script, see server/game_server.lua
     SPOILS   = "spoils",    -- { scrapEarned, damageTaken, health, scrap, shop, bye }

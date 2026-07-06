@@ -3,18 +3,20 @@
 //   pm2 start deploy/ecosystem.config.js
 //   pm2 save            # survive reboots (with `pm2 startup` done once)
 //
-// Name <-> port mapping (the old gs-7780/--port 7781 mismatch, never again):
-//   d2-1 -> 127.0.0.1:7780   <- nginx wss :7770
-//   d2-2 -> 127.0.0.1:7781   <- nginx wss :7771
-//   d2-3 -> 127.0.0.1:7782   <- nginx wss :7772
+// Name <-> port mapping (name matches port, unlike the old gs-* setup):
+//   d2-1 -> 127.0.0.1:8800   <- nginx wss :8790
+//   d2-2 -> 127.0.0.1:8801   <- nginx wss :8791
+//   d2-3 -> 127.0.0.1:8802   <- nginx wss :8792
+// This is a fresh 8xxx block, separate from the previous game's 777x/778x.
 //
 // Each process is the plain-Lua server (server/standalone.lua): no LÖVE
 // needed on the VPS, just `apt install luajit lua-socket`.
 
 const CWD = "/opt/d2plus"; // where the repo lives on the VPS
+const ports = [8800, 8801, 8802]; // ports to run the three servers on
 
 module.exports = {
-  apps: [7780, 7781, 7782].map((port, i) => ({
+  apps: ports.map((port, i) => ({
     name: `d2-${i + 1}`,
     script: "server/standalone.lua",
     interpreter: "luajit",

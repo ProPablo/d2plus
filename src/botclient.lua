@@ -132,6 +132,16 @@ function Bot:handle(msg)
         self.inventory = msg.inventory or {}
         self.scrap = msg.scrap or 0
 
+    elseif msg.cmd == S.DRAFT then
+        -- Opening pick: just grab the first offered part.
+        local choices = msg.choices or {}
+        if #choices > 0 then
+            self:log("drafting starting part %s", tostring(choices[1]))
+            self:after(0.3, function()
+                self:send({ cmd = PROTO.C2S.PICK, index = 1 })
+            end)
+        end
+
     elseif msg.cmd == S.PHASE then
         if msg.phase == "design" and self.actedRound < (msg.round or 0) then
             self.actedRound = msg.round
