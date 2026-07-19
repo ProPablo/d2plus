@@ -12,7 +12,7 @@
 // Each process is the plain-Lua server (server/standalone.lua): no LÖVE
 // needed on the VPS, just `apt install luajit lua-socket`.
 
-const CWD = "/opt/d2plus"; // where the repo lives on the VPS
+const CWD = "/root/d2plus"; // where the repo lives on the VPS
 const ports = [8800, 8801, 8802]; // ports to run the three servers on
 
 module.exports = {
